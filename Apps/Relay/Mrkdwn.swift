@@ -89,7 +89,6 @@ enum Mrkdwn {
             a = AttributedString(label ?? prettyURL(urlString))
             if let url = URL(string: urlString) {
                 a.link = url
-                a.underlineStyle = Text.LineStyle.single
             }
         }
         return a
@@ -126,7 +125,8 @@ enum Mrkdwn {
                 out += a
             } else if m.range(at: 4).location != NSNotFound {
                 var a = AttributedString(ns.substring(with: m.range(at: 4)))
-                a.strikethroughStyle = Text.LineStyle.single
+                // Text.LineStyle is iOS 16+; this presentation intent renders as strikethrough on iOS 15.
+                a.inlinePresentationIntent = .strikethrough
                 out += a
             }
             cursor = m.range.location + m.range.length
@@ -152,9 +152,9 @@ enum Mrkdwn {
             let name = ns.substring(with: m.range(at: 1))
             let replacement: String?
             if name.hasPrefix("skin-tone-") { replacement = "" } else { replacement = Emoji.map[name] }
-            guard let replacement else { continue }
+            guard let glyph = replacement else { continue }
             if m.range.location > cursor { out += ns.substring(with: NSRange(location: cursor, length: m.range.location - cursor)) }
-            out += replacement
+            out += glyph
             cursor = m.range.location + m.range.length
         }
         if cursor < ns.length { out += ns.substring(from: cursor) }

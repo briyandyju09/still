@@ -176,8 +176,7 @@ struct EntryDetailView: View {
                             Spacer()
                             Text(MurmurFormat.duration(player.duration))
                         }
-                        .font(Typo.medium(12))
-                        .monospacedDigit()
+                        .font(Typo.medium(12).monospacedDigit())
                         .foregroundColor(Ink.secondary)
                     }
                 }

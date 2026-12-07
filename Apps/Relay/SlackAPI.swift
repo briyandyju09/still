@@ -95,13 +95,13 @@ final class SlackAPI {
             req.setValue("application/x-www-form-urlencoded; charset=utf-8", forHTTPHeaderField: "Content-Type")
             req.httpBody = SlackAPI.formEncode(params).data(using: .utf8)
 
-            let data: Data
-            let resp: URLResponse
-            do { (data, resp) = try await session.data(for: req) }
+            let result: (Data, URLResponse)
+            do { result = try await session.data(for: req) }
             catch {
                 if (error as? URLError)?.code == .cancelled || error is CancellationError { throw error }
                 throw SlackFailure(code: "network")
             }
+            let (data, resp) = result
             let http = resp as? HTTPURLResponse
             if http?.statusCode == 429 {
                 let wait = Double(http?.value(forHTTPHeaderField: "Retry-After") ?? "") ?? 5

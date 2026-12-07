@@ -19,11 +19,11 @@ enum SecretStore {
     }
 
     static func set(_ value: String?, for name: String) {
-        let value = value?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines)
         keychainDelete(name, group: sharedGroup)
         keychainDelete(name, group: nil)
         UserDefaults.standard.removeObject(forKey: "secret." + name)
-        guard let value, !value.isEmpty else { return }
+        guard let value = trimmed, !value.isEmpty else { return }
         if keychainSet(value, name: name, group: sharedGroup) { return }
         if keychainSet(value, name: name, group: nil) { return }
         UserDefaults.standard.set(value, forKey: "secret." + name)

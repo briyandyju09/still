@@ -54,13 +54,7 @@ struct ConversationScreen: View {
             }
         }
         .background(threadLink)
-        .environment(\.openURL, OpenURLAction { url in
-            if url.scheme == "http" || url.scheme == "https" {
-                safari = IdentifiedURL(url: url)
-                return .handled
-            }
-            return .systemAction
-        })
+        .modifier(RelayLinkInterceptor(safari: $safari))
         .sheet(item: $safari) { SafariView(url: $0.url, reader: false).ignoresSafeArea() }
         .sheet(item: $viewer) { ImageViewer(item: $0).environmentObject(store) }
         .task {
@@ -178,6 +172,26 @@ struct ConversationScreen: View {
             prev = m
         }
         return out
+    }
+}
+
+/// Opens web links in an in-app Safari sheet. Custom OpenURLAction handlers are iOS 16+,
+/// so on iOS 15 links fall back to the system (Safari app).
+struct RelayLinkInterceptor: ViewModifier {
+    @Binding var safari: IdentifiedURL?
+
+    func body(content: Content) -> some View {
+        if #available(iOS 16.0, *) {
+            content.environment(\.openURL, OpenURLAction { url in
+                if url.scheme == "http" || url.scheme == "https" {
+                    safari = IdentifiedURL(url: url)
+                    return .handled
+                }
+                return .systemAction
+            })
+        } else {
+            content
+        }
     }
 }
 
