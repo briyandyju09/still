@@ -1,0 +1,37 @@
+name: Build IPAs
+
+# Compile check + IPAs. Codemagic (codemagic.yaml) runs the same script.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select Xcode 26
+        run: |
+          ls -d /Applications/Xcode_26* || true
+          X=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)
+          sudo xcode-select -s "$X"
+          xcodebuild -version
+      - name: Tools
+        run: brew install xcodegen ldid
+      - name: Build and package
+        run: |
+          chmod +x scripts/package.sh
+          ./scripts/package.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: build-log
+          path: build.log
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Still-ipas
+          path: dist/*.ipa
+          if-no-files-found: error

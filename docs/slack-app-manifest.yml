@@ -1,0 +1,30 @@
+display_information:
+  name: Relay
+  description: Personal, minimal Slack client for my iPhone.
+  background_color: "#0a0a0a"
+oauth_config:
+  scopes:
+    user:
+      - channels:history
+      - channels:read
+      - channels:write
+      - groups:history
+      - groups:read
+      - groups:write
+      - im:history
+      - im:read
+      - im:write
+      - mpim:history
+      - mpim:read
+      - mpim:write
+      - users:read
+      - chat:write
+      - search:read
+      - files:read
+      - reactions:read
+      - reactions:write
+      - emoji:read
+settings:
+  org_deploy_enabled: false
+  socket_mode_enabled: false
+  token_rotation_enabled: false

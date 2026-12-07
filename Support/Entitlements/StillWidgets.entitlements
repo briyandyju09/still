@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>application-identifier</key>
+	<string>STILL00000.xyz.briyan.still.widgets</string>
+	<key>com.apple.developer.team-identifier</key>
+	<string>STILL00000</string>
+	<key>keychain-access-groups</key>
+	<array>
+		<string>STILL00000.xyz.briyan.still.widgets</string>
+		<string>STILL00000.xyz.briyan.shared</string>
+	</array>
+	<key>com.apple.security.application-groups</key>
+	<array>
+		<string>group.xyz.briyan.still</string>
+	</array>
+	<key>com.apple.security.exception.files.absolute-path.read-write</key>
+	<array>
+		<string>/private/var/mobile/Library/Still/</string>
+		<string>/var/mobile/Library/Still/</string>
+	</array>
+</dict>
+</plist>

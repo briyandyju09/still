@@ -1,0 +1,24 @@
+workflows:
+  still-ipas:
+    name: Still apps (unsigned IPAs for TrollStore)
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      # Pinned: Xcode 26 is the last line that officially targets iOS 15 (iPhone 7).
+      xcode: 26.6
+    triggering:
+      events:
+        - push
+      branch_patterns:
+        - pattern: main
+          include: true
+    scripts:
+      - name: Install tools
+        script: brew install xcodegen ldid
+      - name: Build and package IPAs
+        script: |
+          chmod +x scripts/package.sh
+          ./scripts/package.sh
+    artifacts:
+      - dist/*.ipa
+      - build.log

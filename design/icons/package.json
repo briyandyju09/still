@@ -1,0 +1,2 @@
+{ "name": "still-icons", "private": true, "type": "module",
+  "dependencies": { "lucide-static": "latest", "simple-icons": "latest", "@resvg/resvg-js": "latest" } }

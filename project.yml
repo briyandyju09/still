@@ -1,0 +1,228 @@
+name: Still
+options:
+  bundleIdPrefix: xyz.briyan
+  deploymentTarget:
+    iOS: "15.0"
+  createIntermediateGroups: true
+  developmentLanguage: en
+
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+    IPHONEOS_DEPLOYMENT_TARGET: "15.0"
+    TARGETED_DEVICE_FAMILY: "1"
+    ARCHS: arm64
+    SWIFT_STRICT_CONCURRENCY: minimal
+    ENABLE_USER_SCRIPT_SANDBOXING: NO
+    GENERATE_INFOPLIST_FILE: NO
+    CODE_SIGN_STYLE: Manual
+    CODE_SIGNING_ALLOWED: NO
+    CODE_SIGNING_REQUIRED: NO
+    CODE_SIGN_IDENTITY: ""
+    DEVELOPMENT_TEAM: ""
+    SUPPORTS_MACCATALYST: NO
+    SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
+    ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    INTENTS_CODEGEN_LANGUAGE: Swift
+    DEAD_CODE_STRIPPING: YES
+
+targets:
+  # Hub + widget host: Did I, today list, focus timer, countdowns, verse, quote.
+  Still:
+    type: application
+    platform: iOS
+    sources:
+      - path: Apps/Still
+      - path: Apps/StillWidgets/StillIntents.intentdefinition
+      - path: Shared
+    dependencies:
+      - target: StillWidgets
+        embed: true
+    info:
+      path: Apps/Still/Info.plist
+      properties:
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSRequiresIPhoneOS: true
+        ITSAppUsesNonExemptEncryption: false
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        UIAppFonts:
+          - Anton-Regular.ttf
+        CFBundleDisplayName: Still
+        CFBundleName: Still
+        NSUserActivityTypes:
+          - DidIIntent
+          - CountdownIntent
+        CFBundleURLTypes:
+          - CFBundleURLName: xyz.briyan.still
+            CFBundleURLSchemes: [still]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: xyz.briyan.still
+        PRODUCT_NAME: Still
+
+  StillWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Apps/StillWidgets
+      - path: Apps/Still/Model
+      - path: Shared/Design/Theme.swift
+      - path: Shared/Core/Storage.swift
+      - path: Shared/Resources
+    info:
+      path: Apps/StillWidgets/Info.plist
+      properties:
+        CFBundleDisplayName: Still Widgets
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UIAppFonts:
+          - Anton-Regular.ttf
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: xyz.briyan.still.widgets
+        PRODUCT_NAME: StillWidgets
+        APPLICATION_EXTENSION_API_ONLY: YES
+        ASSETCATALOG_COMPILER_APPICON_NAME: ""
+
+  # Particle-style daily news edition.
+  Edition:
+    type: application
+    platform: iOS
+    sources:
+      - path: Apps/Edition
+      - path: Shared
+    info:
+      path: Apps/Edition/Info.plist
+      properties:
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSRequiresIPhoneOS: true
+        ITSAppUsesNonExemptEncryption: false
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        UIAppFonts:
+          - Anton-Regular.ttf
+        CFBundleDisplayName: Edition
+        CFBundleName: Edition
+        UIBackgroundModes: [fetch]
+        BGTaskSchedulerPermittedIdentifiers: [xyz.briyan.edition.prepare]
+        CFBundleURLTypes:
+          - CFBundleURLName: xyz.briyan.edition
+            CFBundleURLSchemes: [edition]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: xyz.briyan.edition
+        PRODUCT_NAME: Edition
+
+  # Slate-style voice journal.
+  Murmur:
+    type: application
+    platform: iOS
+    sources:
+      - path: Apps/Murmur
+      - path: Shared
+    info:
+      path: Apps/Murmur/Info.plist
+      properties:
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSRequiresIPhoneOS: true
+        ITSAppUsesNonExemptEncryption: false
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        UIAppFonts:
+          - Anton-Regular.ttf
+        CFBundleDisplayName: Murmur
+        CFBundleName: Murmur
+        UIBackgroundModes: [audio]
+        NSMicrophoneUsageDescription: Murmur records your voice notes so they can be transcribed into your journal.
+        NSSpeechRecognitionUsageDescription: Used to transcribe voice notes on this iPhone when Hack Club AI is unavailable.
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
+        CFBundleURLTypes:
+          - CFBundleURLName: xyz.briyan.murmur
+            CFBundleURLSchemes: [murmur]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: xyz.briyan.murmur
+        PRODUCT_NAME: Murmur
+
+  # Minimal Slack client (user token).
+  Relay:
+    type: application
+    platform: iOS
+    sources:
+      - path: Apps/Relay
+      - path: Shared
+    info:
+      path: Apps/Relay/Info.plist
+      properties:
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSRequiresIPhoneOS: true
+        ITSAppUsesNonExemptEncryption: false
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        UIAppFonts:
+          - Anton-Regular.ttf
+        CFBundleDisplayName: Relay
+        CFBundleName: Relay
+        UIBackgroundModes: [fetch]
+        BGTaskSchedulerPermittedIdentifiers: [xyz.briyan.relay.refresh]
+        NSPhotoLibraryAddUsageDescription: Save images shared in Slack to Photos.
+        CFBundleURLTypes:
+          - CFBundleURLName: xyz.briyan.relay
+            CFBundleURLSchemes: [relay]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: xyz.briyan.relay
+        PRODUCT_NAME: Relay
+
+  # ChatGPT-style chat client (Hack Club AI or OpenAI).
+  Ask:
+    type: application
+    platform: iOS
+    sources:
+      - path: Apps/Ask
+      - path: Shared
+    info:
+      path: Apps/Ask/Info.plist
+      properties:
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSRequiresIPhoneOS: true
+        ITSAppUsesNonExemptEncryption: false
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        UIAppFonts:
+          - Anton-Regular.ttf
+        CFBundleDisplayName: Ask
+        CFBundleName: Ask
+        CFBundleURLTypes:
+          - CFBundleURLName: xyz.briyan.ask
+            CFBundleURLSchemes: [ask]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: xyz.briyan.ask
+        PRODUCT_NAME: Ask

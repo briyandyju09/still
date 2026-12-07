@@ -1,0 +1,9 @@
+*.xcodeproj/
+build/
+dist/
+build.log
+DerivedData/
+.DS_Store
+design/icons/node_modules/
+design/icons/out/
+ci-artifacts/
