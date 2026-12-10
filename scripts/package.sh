@@ -6,7 +6,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-APPS=(Still Edition Murmur Relay Ask)
+APPS=(Still Edition Murmur Relay Ask Pane)
 ENT=Support/Entitlements
 
 xcodegen generate
