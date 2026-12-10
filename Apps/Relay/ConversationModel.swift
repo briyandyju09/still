@@ -2,17 +2,35 @@ import Foundation
 import SwiftUI
 import UIKit
 
+/// One rendered line of the conversation, computed once per change (not per redraw).
+struct MessageRowData: Identifiable, Equatable {
+    let message: SlackMessage
+    let blocks: [MBlock]
+    /// Avatar + name + time, or a compact continuation line.
+    let showHeader: Bool
+    /// "Today", "Yesterday", "Monday, 3 March" before this message.
+    let day: String?
+    /// First message of a thread view.
+    let isParent: Bool
+    var id: String { message.id }
+}
+
 /// Messages for one channel/DM, or one thread when `threadTs` is set.
 @MainActor
 final class ConversationModel: ObservableObject {
     let channelID: String
     let threadTs: String?
 
-    @Published private(set) var messages: [SlackMessage] = []
+    @Published private(set) var messages: [SlackMessage] = [] {
+        didSet { rebuildRows() }
+    }
+    /// Oldest first.
+    @Published private(set) var rows: [MessageRowData] = []
     @Published private(set) var loading = false
     @Published private(set) var loadingOlder = false
     @Published private(set) var hasMore = false
     @Published var error: String?
+    @Published var editing: SlackMessage?
 
     private var cursor: String?
     private var pollTask: Task<Void, Never>?
@@ -26,6 +44,33 @@ final class ConversationModel: ObservableObject {
 
     private var api: SlackAPI? { store.api }
 
+    // MARK: Rows
+
+    private func rebuildRows() {
+        var out: [MessageRowData] = []
+        out.reserveCapacity(messages.count)
+        var prev: SlackMessage?
+        let cal = Calendar.current
+        for (i, m) in messages.enumerated() {
+            let date = m.date
+            var day: String? = nil
+            if let p = prev {
+                if !cal.isDate(p.date, inSameDayAs: date) { day = DayLabel.text(for: date) }
+            } else if threadTs == nil {
+                day = DayLabel.text(for: date)
+            }
+            let sameAuthor = prev.map { $0.authorKey == m.authorKey } ?? false
+            let close = prev.map { date.timeIntervalSince($0.date) < 300 } ?? false
+            let isParent = threadTs != nil && i == 0
+            let afterParent = threadTs != nil && i == 1
+            let header = !(sameAuthor && close && day == nil) || afterParent || isParent
+            out.append(MessageRowData(message: m, blocks: Mrkdwn.parse(m.text), showHeader: header,
+                                      day: day, isParent: isParent))
+            prev = m
+        }
+        rows = out
+    }
+
     // MARK: Loading
 
     func loadInitial() async {
@@ -35,11 +80,13 @@ final class ConversationModel: ObservableObject {
         do {
             if let threadTs {
                 let page = try await api.replies(channelID, ts: threadTs, limit: 200)
+                store.dir.absorb(page.messages)
                 messages = page.messages.filter { !$0.isNoise }
                 cursor = nil
                 hasMore = false
             } else {
-                let page = try await api.history(channelID, limit: 40)
+                let page = try await api.history(channelID, limit: 50)
+                store.dir.absorb(page.messages)
                 messages = page.messages.filter { !$0.isNoise }.reversed()
                 cursor = page.nextCursor
                 hasMore = page.hasMore && page.nextCursor != nil
@@ -56,7 +103,8 @@ final class ConversationModel: ObservableObject {
         loadingOlder = true
         defer { loadingOlder = false }
         do {
-            let page = try await api.history(channelID, limit: 40, cursor: cursor)
+            let page = try await api.history(channelID, limit: 60, cursor: cursor)
+            store.dir.absorb(page.messages)
             let older = page.messages.filter { !$0.isNoise }.reversed()
             let known = Set(messages.map(\.ts))
             messages.insert(contentsOf: older.filter { !known.contains($0.ts) }, at: 0)
@@ -73,8 +121,12 @@ final class ConversationModel: ObservableObject {
         do {
             let fresh: [SlackMessage]
             if let threadTs {
-                let newest = messages.last(where: { $0.state == .sent })?.ts ?? threadTs
-                fresh = try await api.replies(channelID, ts: threadTs, limit: 100, oldest: newest).messages
+                // Whole thread: picks up edits and reactions too. Threads are short.
+                fresh = try await api.replies(channelID, ts: threadTs, limit: 200).messages
+                let ids = Set(fresh.map(\.ts))
+                // Drop messages deleted elsewhere.
+                let kept = messages.filter { $0.state != .sent || ids.contains($0.ts) }
+                if kept.count != messages.count { messages = kept }
             } else {
                 let page = try await api.history(channelID, limit: 20)
                 var batch = Array(page.messages.reversed())
@@ -86,6 +138,7 @@ final class ConversationModel: ObservableObject {
                 }
                 fresh = batch
             }
+            store.dir.absorb(fresh)
             merge(fresh.filter { !$0.isNoise })
             error = nil
         } catch {
@@ -120,10 +173,8 @@ final class ConversationModel: ObservableObject {
     }
 
     func markRead() {
-        guard let last = messages.last(where: { $0.state == .sent }) else { return }
-        if threadTs == nil {
-            store.markRead(channel: channelID, ts: last.ts, latest: last)
-        }
+        guard threadTs == nil, let last = messages.last(where: { $0.state == .sent }) else { return }
+        store.markRead(channel: channelID, ts: last.ts, latest: last)
     }
 
     // MARK: Polling
@@ -132,7 +183,7 @@ final class ConversationModel: ObservableObject {
         pollTask?.cancel()
         pollTask = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 15_000_000_000)
+                try? await Task.sleep(nanoseconds: 10_000_000_000)
                 guard !Task.isCancelled, let self else { return }
                 if UIApplication.shared.applicationState == .active { await self.refresh() }
             }
@@ -149,6 +200,11 @@ final class ConversationModel: ObservableObject {
     func send(_ raw: String) {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
+        if let editing {
+            self.editing = nil
+            saveEdit(editing, text: text)
+            return
+        }
         let pending = SlackMessage(pendingText: text, user: store.me, threadTs: threadTs)
         messages.append(pending)
         Task { await deliver(pending) }
@@ -192,6 +248,38 @@ final class ConversationModel: ObservableObject {
         }
     }
 
+    // MARK: Edit / delete
+
+    func canModify(_ m: SlackMessage) -> Bool { m.state == .sent && m.user == store.me }
+
+    private func saveEdit(_ m: SlackMessage, text: String) {
+        guard let api, let i = messages.firstIndex(where: { $0.localID == m.localID }) else { return }
+        let before = messages[i]
+        messages[i].text = text
+        messages[i].edited = true
+        Task {
+            do { try await api.update(channel: channelID, ts: m.ts, text: text) }
+            catch {
+                if let j = messages.firstIndex(where: { $0.localID == m.localID }) { messages[j] = before }
+                self.error = error.localizedDescription
+            }
+        }
+    }
+
+    func delete(_ m: SlackMessage) {
+        guard let api, canModify(m) else { return }
+        let before = messages
+        messages.removeAll { $0.localID == m.localID }
+        Haptics.thud()
+        Task {
+            do { try await api.delete(channel: channelID, ts: m.ts) }
+            catch {
+                messages = before
+                self.error = error.localizedDescription
+            }
+        }
+    }
+
     // MARK: Reactions
 
     func toggleReaction(_ name: String, on message: SlackMessage) {
@@ -215,10 +303,42 @@ final class ConversationModel: ObservableObject {
             m.reactions.append(SlackReaction(name: name, count: 1, users: [me]))
         }
         messages[i] = m
+        if adding { store.recordReaction(name) }
         Haptics.tap()
         Task {
             do { try await api.react(add: adding, channel: channelID, ts: message.ts, name: name) }
             catch { await refresh() }
         }
     }
+}
+
+enum DayLabel {
+    private static let formatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale.current
+        f.setLocalizedDateFormatFromTemplate("EEEEdMMMM")
+        return f
+    }()
+    private static let yearFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale.current
+        f.setLocalizedDateFormatFromTemplate("EEEEdMMMMyyyy")
+        return f
+    }()
+    private static let timeFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale.current
+        f.setLocalizedDateFormatFromTemplate("jmm")
+        return f
+    }()
+
+    static func text(for date: Date) -> String {
+        let cal = Calendar.current
+        if cal.isDateInToday(date) { return "Today" }
+        if cal.isDateInYesterday(date) { return "Yesterday" }
+        if cal.isDate(date, equalTo: Date(), toGranularity: .year) { return formatter.string(from: date) }
+        return yearFormatter.string(from: date)
+    }
+
+    static func time(_ date: Date) -> String { timeFormatter.string(from: date) }
 }

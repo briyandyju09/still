@@ -43,19 +43,26 @@ struct AuthTest: Decodable {
     }
 }
 
+private struct TextValue: Decodable { let value: String? }
+
 struct SlackChannel: Decodable {
     let id: String
     let name: String
     let isIm: Bool
     let isMpim: Bool
     let isPrivate: Bool
+    let isArchived: Bool
     let user: String?
     let created: Double
     let lastRead: String?
     let userDeleted: Bool
+    let topic: String?
+    let purpose: String?
+    let numMembers: Int?
 
     enum CodingKeys: String, CodingKey {
-        case id, name, is_im, is_mpim, is_private, is_group, user, created, last_read, is_user_deleted
+        case id, name, is_im, is_mpim, is_private, is_group, is_archived, user, created, last_read,
+             is_user_deleted, topic, purpose, num_members
     }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -64,10 +71,14 @@ struct SlackChannel: Decodable {
         isIm = c.v(.is_im, false)
         isMpim = c.v(.is_mpim, false)
         isPrivate = c.v(.is_private, false) || c.v(.is_group, false)
+        isArchived = c.v(.is_archived, false)
         user = try? c.decodeIfPresent(String.self, forKey: .user)
         created = c.v(.created, 0.0)
         lastRead = try? c.decodeIfPresent(String.self, forKey: .last_read)
         userDeleted = c.v(.is_user_deleted, false)
+        topic = (try? c.decodeIfPresent(TextValue.self, forKey: .topic))?.value
+        purpose = (try? c.decodeIfPresent(TextValue.self, forKey: .purpose))?.value
+        numMembers = try? c.decodeIfPresent(Int.self, forKey: .num_members)
     }
 }
 
@@ -96,24 +107,40 @@ struct SlackFile: Decodable, Hashable, Identifiable {
     let name: String
     let title: String
     let mimetype: String
+    let filetype: String
+    let size: Int
+    /// Inline thumbnail (~480px), full-screen thumbnail (~1024px).
     let thumb: String?
-    let thumbW: Int
-    let thumbH: Int
+    let large: String?
+    let width: Int
+    let height: Int
     let permalink: String?
+    let isTombstone: Bool
 
     var isImage: Bool { mimetype.hasPrefix("image/") && thumb != nil }
+    var displayName: String { title.isEmpty ? name : title }
 
-    enum CodingKeys: String, CodingKey { case id, name, title, mimetype, thumb_360, thumb_360_w, thumb_360_h, permalink }
+    enum CodingKeys: String, CodingKey {
+        case id, name, title, mimetype, filetype, size, mode, permalink
+        case thumb_360, thumb_480, thumb_720, thumb_960, thumb_1024
+        case thumb_360_w, thumb_360_h, original_w, original_h
+    }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = c.v(.id, UUID().uuidString)
         name = c.v(.name, "file")
         title = c.v(.title, "")
         mimetype = c.v(.mimetype, "")
-        thumb = try? c.decodeIfPresent(String.self, forKey: .thumb_360)
-        thumbW = c.v(.thumb_360_w, 360)
-        thumbH = c.v(.thumb_360_h, 240)
-        permalink = try? c.decodeIfPresent(String.self, forKey: .permalink)
+        filetype = c.v(.filetype, "")
+        size = c.v(.size, 0)
+        func s(_ k: CodingKeys) -> String? { try? c.decodeIfPresent(String.self, forKey: k) }
+        thumb = s(.thumb_480) ?? s(.thumb_360) ?? s(.thumb_720)
+        large = s(.thumb_1024) ?? s(.thumb_960) ?? s(.thumb_720) ?? thumb
+        let w: Int = c.v(.original_w, c.v(.thumb_360_w, 360))
+        let h: Int = c.v(.original_h, c.v(.thumb_360_h, 240))
+        width = w; height = h
+        permalink = s(.permalink)
+        isTombstone = (s(.mode) ?? "") == "tombstone"
     }
 }
 
@@ -134,16 +161,80 @@ struct SlackReaction: Decodable, Hashable {
     }
 }
 
+/// Legacy attachments: link unfurls and most bot posts.
+struct SlackAttachment: Decodable, Hashable {
+    let color: String?
+    let pretext: String?
+    let authorName: String?
+    let authorIcon: String?
+    let title: String?
+    let titleLink: String?
+    let text: String?
+    let fallback: String?
+    let imageURL: String?
+    let imageW: Int
+    let imageH: Int
+    let thumbURL: String?
+    let footer: String?
+    let serviceName: String?
+    let serviceIcon: String?
+
+    enum CodingKeys: String, CodingKey {
+        case color, pretext, author_name, author_icon, title, title_link, text, fallback,
+             image_url, image_width, image_height, thumb_url, footer, service_name, service_icon
+    }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        func s(_ k: CodingKeys) -> String? {
+            guard let v = try? c.decodeIfPresent(String.self, forKey: k), !v.isEmpty else { return nil }
+            return v
+        }
+        color = s(.color); pretext = s(.pretext); authorName = s(.author_name); authorIcon = s(.author_icon)
+        title = s(.title); titleLink = s(.title_link); text = s(.text); fallback = s(.fallback)
+        imageURL = s(.image_url); thumbURL = s(.thumb_url); footer = s(.footer)
+        serviceName = s(.service_name); serviceIcon = s(.service_icon)
+        imageW = c.v(.image_width, 0); imageH = c.v(.image_height, 0)
+    }
+
+    var isEmpty: Bool {
+        title == nil && text == nil && pretext == nil && imageURL == nil && thumbURL == nil && authorName == nil
+    }
+}
+
+/// The trimmed profile Slack embeds in history messages. Lets us show names and avatars
+/// without a users.info call per author.
+struct InlineProfile: Decodable, Hashable {
+    let name: String
+    let realName: String
+    let displayName: String
+    let image: String?
+
+    enum CodingKeys: String, CodingKey { case name, real_name, display_name, image_72 }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        name = c.v(.name, "")
+        realName = c.v(.real_name, "")
+        displayName = c.v(.display_name, "")
+        image = try? c.decodeIfPresent(String.self, forKey: .image_72)
+    }
+    var bestName: String { !displayName.isEmpty ? displayName : !realName.isEmpty ? realName : name }
+}
+
 struct SlackMessage: Decodable, Hashable, Identifiable {
     enum SendState: Hashable { case sent, sending, failed }
 
     var ts: String
     var user: String?
     var botName: String?
+    var botIcon: String?
+    var profile: InlineProfile?
     var text: String
     var threadTs: String?
     var replyCount: Int
+    var replyUsers: [String]
+    var latestReply: String?
     var files: [SlackFile]
+    var attachments: [SlackAttachment]
     var reactions: [SlackReaction]
     var subtype: String?
     var edited: Bool
@@ -153,24 +244,34 @@ struct SlackMessage: Decodable, Hashable, Identifiable {
 
     var id: String { localID }
     var date: Date { TS.date(ts) }
+    var authorKey: String { user ?? botName ?? "?" }
+    var isThreadParent: Bool { replyCount > 0 || (threadTs != nil && threadTs == ts) }
 
-    private struct BotProfile: Decodable { let name: String? }
+    private struct Icons: Decodable { let image_48: String?; let image_72: String?; let image_64: String? }
+    private struct BotProfile: Decodable { let name: String?; let icons: Icons? }
 
     enum CodingKeys: String, CodingKey {
-        case ts, user, username, bot_profile, text, thread_ts, reply_count, files, reactions, subtype, edited
+        case ts, user, username, bot_profile, icons, user_profile, text, thread_ts, reply_count, reply_users,
+             latest_reply, files, attachments, reactions, subtype, edited
     }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         ts = c.v(.ts, "0")
         user = try? c.decodeIfPresent(String.self, forKey: .user)
-        let profile = try? c.decodeIfPresent(BotProfile.self, forKey: .bot_profile)
+        let bot = try? c.decodeIfPresent(BotProfile.self, forKey: .bot_profile)
         let username = try? c.decodeIfPresent(String.self, forKey: .username)
-        botName = profile?.name ?? username
+        botName = username ?? bot?.name
+        let icons = try? c.decodeIfPresent(Icons.self, forKey: .icons)
+        botIcon = icons?.image_72 ?? icons?.image_64 ?? icons?.image_48 ?? bot?.icons?.image_72 ?? bot?.icons?.image_48
+        profile = try? c.decodeIfPresent(InlineProfile.self, forKey: .user_profile)
         text = c.v(.text, "")
         threadTs = try? c.decodeIfPresent(String.self, forKey: .thread_ts)
         replyCount = c.v(.reply_count, 0)
-        files = c.v(.files, [])
+        replyUsers = c.v(.reply_users, [])
+        latestReply = try? c.decodeIfPresent(String.self, forKey: .latest_reply)
+        files = c.v(.files, [SlackFile]()).filter { !$0.isTombstone }
+        attachments = c.v(.attachments, [SlackAttachment]()).filter { !$0.isEmpty }
         reactions = c.v(.reactions, [])
         subtype = try? c.decodeIfPresent(String.self, forKey: .subtype)
         edited = c.contains(.edited)
@@ -183,10 +284,15 @@ struct SlackMessage: Decodable, Hashable, Identifiable {
         ts = String(format: "%.6f", now)
         self.user = user
         botName = nil
+        botIcon = nil
+        profile = nil
         text = pendingText
         self.threadTs = threadTs
         replyCount = 0
+        replyUsers = []
+        latestReply = nil
         files = []
+        attachments = []
         reactions = []
         subtype = nil
         edited = false
@@ -194,11 +300,22 @@ struct SlackMessage: Decodable, Hashable, Identifiable {
         localID = "pending-" + UUID().uuidString
     }
 
-    /// Join / leave / topic noise that a minimal client hides.
+    /// Join / leave / topic noise that Relay hides.
     var isNoise: Bool {
         guard let subtype else { return false }
         return ["channel_join", "channel_leave", "group_join", "group_leave", "channel_purpose",
-                "channel_topic", "channel_name", "pinned_item", "bot_add", "bot_remove"].contains(subtype)
+                "channel_topic", "channel_name", "pinned_item", "bot_add", "bot_remove", "channel_archive",
+                "channel_unarchive", "group_archive", "group_unarchive", "reminder_add"].contains(subtype)
+    }
+
+    var isDeletedPlaceholder: Bool { subtype == "tombstone" }
+
+    /// Short preview for lists and notifications.
+    var previewText: String {
+        if !text.isEmpty { return text }
+        if let a = attachments.first { return a.fallback ?? a.title ?? a.text ?? "Attachment" }
+        if let f = files.first { return "📎 " + f.displayName }
+        return ""
     }
 }
 
@@ -223,14 +340,26 @@ struct SlackUserObject: Decodable {
     let name: String
     let realName: String
     let displayName: String
+    let title: String
+    let image: String?
+    let imageLarge: String?
+    let statusEmoji: String?
+    let statusText: String?
     let isBot: Bool
     let deleted: Bool
+    let tz: String?
 
     private struct Profile: Decodable {
         let display_name: String?
         let real_name: String?
+        let title: String?
+        let image_72: String?
+        let image_192: String?
+        let status_emoji: String?
+        let status_text: String?
+        let status_expiration: Double?
     }
-    enum CodingKeys: String, CodingKey { case id, name, real_name, profile, is_bot, deleted }
+    enum CodingKeys: String, CodingKey { case id, name, real_name, profile, is_bot, deleted, tz }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = c.v(.id, "")
@@ -238,8 +367,16 @@ struct SlackUserObject: Decodable {
         let profile = try? c.decodeIfPresent(Profile.self, forKey: .profile)
         realName = profile?.real_name ?? c.v(.real_name, "")
         displayName = profile?.display_name ?? ""
+        title = profile?.title ?? ""
+        image = profile?.image_72
+        imageLarge = profile?.image_192 ?? profile?.image_72
+        let expires = profile?.status_expiration ?? 0
+        let live = expires == 0 || expires > Date().timeIntervalSince1970
+        statusEmoji = live ? profile?.status_emoji.flatMap { $0.isEmpty ? nil : $0 } : nil
+        statusText = live ? profile?.status_text.flatMap { $0.isEmpty ? nil : $0 } : nil
         isBot = c.v(.is_bot, false)
         deleted = c.v(.deleted, false)
+        tz = try? c.decodeIfPresent(String.self, forKey: .tz)
     }
 
     var bestName: String {
@@ -250,6 +387,15 @@ struct SlackUserObject: Decodable {
 }
 
 struct UserInfo: Decodable { let user: SlackUserObject }
+
+struct EmojiList: Decodable {
+    let emoji: [String: String]
+    enum CodingKeys: String, CodingKey { case emoji }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        emoji = c.v(.emoji, [:])
+    }
+}
 
 struct PostResult: Decodable {
     let ts: String
@@ -326,11 +472,18 @@ struct ConvState: Codable, Identifiable, Hashable {
     var name: String
     var userID: String?
     var created: Double
+    var topic: String?
     var latestTs: String?
     var latestText: String?
     var latestUser: String?
     var seenTs: String?
     var notifiedTs: String?
+    /// Messages from others after `seenTs`, counted up to 10 on the last check.
+    var unreadCount: Int = 0
+    /// Of those, how many mention you.
+    var mentionCount: Int = 0
+    /// When `latestTs` was last fetched (seconds since 1970).
+    var checkedAt: Double = 0
 
     init(id: String, kind: ConvKind, name: String, userID: String?, created: Double) {
         self.id = id; self.kind = kind; self.name = name; self.userID = userID; self.created = created
@@ -339,12 +492,14 @@ struct ConvState: Codable, Identifiable, Hashable {
     init(_ ch: SlackChannel) {
         let kind: ConvKind = ch.isIm ? .im : ch.isMpim ? .mpim : ch.isPrivate ? .group : .channel
         self.init(id: ch.id, kind: kind, name: ch.name, userID: ch.user, created: ch.created)
+        topic = ch.topic.flatMap { $0.isEmpty ? nil : $0 } ?? ch.purpose.flatMap { $0.isEmpty ? nil : $0 }
     }
 
     var isDirect: Bool { kind == .im || kind == .mpim }
 
     enum CodingKeys: String, CodingKey {
-        case id, kind, name, userID, created, latestTs, latestText, latestUser, seenTs, notifiedTs
+        case id, kind, name, userID, created, topic, latestTs, latestText, latestUser, seenTs, notifiedTs,
+             unreadCount, mentionCount, checkedAt
     }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -353,11 +508,15 @@ struct ConvState: Codable, Identifiable, Hashable {
         name = c.v(.name, "")
         userID = try? c.decodeIfPresent(String.self, forKey: .userID)
         created = c.v(.created, 0.0)
+        topic = try? c.decodeIfPresent(String.self, forKey: .topic)
         latestTs = try? c.decodeIfPresent(String.self, forKey: .latestTs)
         latestText = try? c.decodeIfPresent(String.self, forKey: .latestText)
         latestUser = try? c.decodeIfPresent(String.self, forKey: .latestUser)
         seenTs = try? c.decodeIfPresent(String.self, forKey: .seenTs)
         notifiedTs = try? c.decodeIfPresent(String.self, forKey: .notifiedTs)
+        unreadCount = c.v(.unreadCount, 0)
+        mentionCount = c.v(.mentionCount, 0)
+        checkedAt = c.v(.checkedAt, 0.0)
     }
 }
 
@@ -371,22 +530,58 @@ struct Account: Codable, Hashable {
 struct HomeState: Codable {
     var account: Account?
     var dms: [ConvState] = []
-    var pinned: [ConvState] = []
+    /// Every channel you're a member of.
+    var channels: [ConvState] = []
+    var starred: [String] = []
+    var muted: Set<String> = []
+    var collapsed: Set<String> = []
+    var channelsListedAt: Double = 0
     var didInitialScan = false
     var mentionsSeenTs: String?
     var mentionsNotifiedTs: String?
+    var recentReactions: [String] = ["+1", "white_check_mark", "eyes", "joy", "heart", "pray"]
 
     init() {}
 
-    enum CodingKeys: String, CodingKey { case account, dms, pinned, didInitialScan, mentionsSeenTs, mentionsNotifiedTs }
+    enum CodingKeys: String, CodingKey {
+        case account, dms, channels, pinned, starred, muted, collapsed, channelsListedAt, didInitialScan,
+             mentionsSeenTs, mentionsNotifiedTs, recentReactions
+    }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         account = try? c.decodeIfPresent(Account.self, forKey: .account)
         dms = c.v(.dms, [])
-        pinned = c.v(.pinned, [])
+        channels = c.v(.channels, [])
+        starred = c.v(.starred, [])
+        muted = c.v(.muted, [])
+        collapsed = c.v(.collapsed, [])
+        channelsListedAt = c.v(.channelsListedAt, 0.0)
         didInitialScan = c.v(.didInitialScan, false)
         mentionsSeenTs = try? c.decodeIfPresent(String.self, forKey: .mentionsSeenTs)
         mentionsNotifiedTs = try? c.decodeIfPresent(String.self, forKey: .mentionsNotifiedTs)
+        recentReactions = c.v(.recentReactions, ["+1", "white_check_mark", "eyes", "joy", "heart", "pray"])
+        // v1 kept up to 12 "pinned" channels: they become starred channels.
+        let pinned: [ConvState] = c.v(.pinned, [])
+        if !pinned.isEmpty && starred.isEmpty {
+            starred = pinned.map(\.id)
+            let known = Set(channels.map(\.id))
+            channels += pinned.filter { !known.contains($0.id) }
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(account, forKey: .account)
+        try c.encode(dms, forKey: .dms)
+        try c.encode(channels, forKey: .channels)
+        try c.encode(starred, forKey: .starred)
+        try c.encode(muted, forKey: .muted)
+        try c.encode(collapsed, forKey: .collapsed)
+        try c.encode(channelsListedAt, forKey: .channelsListedAt)
+        try c.encode(didInitialScan, forKey: .didInitialScan)
+        try c.encodeIfPresent(mentionsSeenTs, forKey: .mentionsSeenTs)
+        try c.encodeIfPresent(mentionsNotifiedTs, forKey: .mentionsNotifiedTs)
+        try c.encode(recentReactions, forKey: .recentReactions)
     }
 }
 
@@ -395,4 +590,48 @@ struct CachedUser: Codable, Hashable {
     var name: String
     var handle: String
     var isBot: Bool
+    var realName: String = ""
+    var title: String = ""
+    var avatar: String?
+    var avatarLarge: String?
+    var statusEmoji: String?
+    var statusText: String?
+    var deleted: Bool = false
+    /// When this came from users.info (0 = only seen inline in a message).
+    var fetchedAt: Double = 0
+
+    init(id: String, name: String, handle: String, isBot: Bool) {
+        self.id = id; self.name = name; self.handle = handle; self.isBot = isBot
+    }
+
+    init(_ u: SlackUserObject) {
+        self.init(id: u.id, name: u.bestName, handle: u.name, isBot: u.isBot)
+        realName = u.realName
+        title = u.title
+        avatar = u.image
+        avatarLarge = u.imageLarge
+        statusEmoji = u.statusEmoji
+        statusText = u.statusText
+        deleted = u.deleted
+        fetchedAt = Date().timeIntervalSince1970
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, handle, isBot, realName, title, avatar, avatarLarge, statusEmoji, statusText, deleted, fetchedAt
+    }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = c.v(.id, "")
+        name = c.v(.name, "")
+        handle = c.v(.handle, "")
+        isBot = c.v(.isBot, false)
+        realName = c.v(.realName, "")
+        title = c.v(.title, "")
+        avatar = try? c.decodeIfPresent(String.self, forKey: .avatar)
+        avatarLarge = try? c.decodeIfPresent(String.self, forKey: .avatarLarge)
+        statusEmoji = try? c.decodeIfPresent(String.self, forKey: .statusEmoji)
+        statusText = try? c.decodeIfPresent(String.self, forKey: .statusText)
+        deleted = c.v(.deleted, false)
+        fetchedAt = c.v(.fetchedAt, 0.0)
+    }
 }

@@ -1,6 +1,6 @@
 display_information:
   name: Relay
-  description: Personal, minimal Slack client for my iPhone.
+  description: Personal Slack client for my iPhone.
   background_color: "#0a0a0a"
 oauth_config:
   scopes:

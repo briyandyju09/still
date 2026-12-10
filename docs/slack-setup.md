@@ -12,9 +12,12 @@ Relay uses your own **user token**, the official route. Messages you send come f
 
 ## What Relay does with it
 
-- The token is stored only on the phone, in the keychain (or in app storage if the keychain is unavailable). Relay talks only to `slack.com`.
-- The home screen shows your recent DMs, up to 12 channels you choose, and a Mentions tab. Relay never loads the full channel or member list.
-- Background checks (iOS decides when, roughly every 15 minutes or more) notify you about DMs and mentions only. Channels never notify.
+- The token is stored only on the phone, in the keychain (or in app storage if the keychain is unavailable). Relay talks only to Slack (`slack.com` for the API, Slack's image hosts for avatars, emoji and files).
+- **Home** lists every channel you're in (one paged `users.conversations` call, refreshed at most every 10 minutes), with Unreads, Starred, Channels and Direct messages sections. Swipe a row to star, mute or mark it read.
+- Unread state is checked per conversation only for DMs, starred channels and rows that scroll into view, at most every few minutes each, on a background lane limited to two requests at a time. A 429 from Slack pauses every request for the time Slack asks.
+- Names and profile pictures come from the profiles Slack embeds in message history where possible; anyone else is looked up with `users.info` in batches and cached for 3 days. Custom emoji come from `emoji.list` once a day.
+- Images are downsampled to the size they're shown at and cached on disk (about 120 MB at most; clear it in **You**).
+- Background checks (iOS decides when, roughly every 15 minutes or more) notify you about DMs and mentions only. Muted DMs and channels never notify.
 - Reading a conversation in Relay marks it read on Slack too.
 
 ## Scopes and why
@@ -22,12 +25,12 @@ Relay uses your own **user token**, the official route. Messages you send come f
 | Scope | Used for |
 |---|---|
 | `im:*`, `mpim:*` | List and read DMs and group DMs, mark them read |
-| `channels:*`, `groups:*` | Read the channels you picked, mark them read |
-| `users:read` | Show names (looked up one at a time and cached) |
-| `chat:write` | Send messages and thread replies as you |
-| `search:read` | Mentions tab |
-| `files:read` | Image thumbnails |
+| `channels:*`, `groups:*` | List and read your channels, mark them read |
+| `users:read` | Names, profile pictures and status emoji (batched and cached) |
+| `chat:write` | Send, edit and delete your messages and thread replies |
+| `search:read` | Activity tab and message search |
+| `files:read` | Image previews and files |
 | `reactions:read`, `reactions:write` | Show and toggle reactions |
-| `emoji:read` | Reserved for custom emoji |
+| `emoji:read` | Your workspace's custom emoji |
 
 To revoke access, remove the app at api.slack.com/apps, or tap **Sign out** in Relay.
