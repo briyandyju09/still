@@ -31,6 +31,7 @@ const ICONS = [
   ["Murmur", "xyz.briyan.murmur", "l:audio-lines"],
   ["Relay", "xyz.briyan.relay", "c:relay"],
   ["Ask", "xyz.briyan.ask", "c:ask"],
+  ["Pane", "xyz.briyan.pane", "c:pane"],
   // System
   ["Phone", "com.apple.mobilephone", "l:phone"],
   ["Messages", "com.apple.MobileSMS", "l:message-circle"],
@@ -95,6 +96,8 @@ const CUSTOM = {
   relay: { stroke: true, body: `<path d="M21 12a8.5 8.5 0 0 1-12.4 7.6L3 21l1.5-5A8.5 8.5 0 1 1 21 12z"/><path d="M10 8.5 9 15.5"/><path d="M14.5 8.5l-1 7"/><path d="M7.5 10.5h8.5"/><path d="M7 13.5h8.5"/>` },
   // Four-point spark: ask anything.
   ask: { stroke: true, body: `<path d="M12 2.5c.8 5 2.5 6.7 7.5 7.5-5 .8-6.7 2.5-7.5 7.5-.8-5-2.5-6.7-7.5-7.5 5-.8 6.7-2.5 7.5-7.5z"/><path d="M19 17.5v4"/><path d="M17 19.5h4"/>` },
+  // One window, one page: a browser frame with a single tab bar.
+  pane: { stroke: true, body: `<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 9h18"/><circle cx="6.5" cy="6.5" r="0.9" fill="${INK}" stroke="none"/><path d="M8 14h8"/>` },
   // Six interlocking loops, read as the OpenAI knot at icon size.
   openai: { stroke: true, body: [0, 60, 120, 180, 240, 300].map(a =>
       `<path d="M9.4 9.6V5.8a3.3 3.3 0 0 1 6.2-1.6l1.2 2.1" transform="rotate(${a} 12 12)"/>`).join("") },
@@ -170,7 +173,7 @@ fs.writeFileSync(path.join(themeDir, "Info.plist"), `<?xml version="1.0" encodin
 `);
 
 // App icons for the Still suite (opaque, square: iOS applies the mask).
-const appIcons = { Still: "c:still", Edition: "l:newspaper", Murmur: "l:audio-lines", Relay: "c:relay", Ask: "c:ask" };
+const appIcons = { Still: "c:still", Edition: "l:newspaper", Murmur: "l:audio-lines", Relay: "c:relay", Ask: "c:ask", Pane: "c:pane" };
 for (const [app, src] of Object.entries(appIcons)) {
   const dir = path.join(repo, "Apps", app, "Assets.xcassets", "AppIcon.appiconset");
   fs.mkdirSync(dir, { recursive: true });

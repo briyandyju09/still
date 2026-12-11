@@ -226,3 +226,38 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: xyz.briyan.ask
         PRODUCT_NAME: Ask
+
+  # One-page-at-a-time browser with a blocklist. Can be the default browser.
+  Pane:
+    type: application
+    platform: iOS
+    sources:
+      - path: Apps/Pane
+      - path: Shared
+    info:
+      path: Apps/Pane/Info.plist
+      properties:
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSRequiresIPhoneOS: true
+        ITSAppUsesNonExemptEncryption: false
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        UIAppFonts:
+          - Anton-Regular.ttf
+        CFBundleDisplayName: Pane
+        CFBundleName: Pane
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoadsInWebContent: true
+        CFBundleURLTypes:
+          - CFBundleURLName: xyz.briyan.pane
+            CFBundleURLSchemes: [pane]
+          - CFBundleURLName: xyz.briyan.pane.web
+            CFBundleURLSchemes: [http, https]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: xyz.briyan.pane
+        PRODUCT_NAME: Pane
