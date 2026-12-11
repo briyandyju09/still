@@ -1,9 +1,14 @@
 import SwiftUI
 import UIKit
 
-/// One channel/DM (or a thread when `threadTs` is set): bottom-anchored messages + composer.
+/// One channel/DM (or a thread when `threadTs` is set).
+///
+/// The message list is drawn upside down (a flipped ScrollView with flipped rows), the usual
+/// trick for chat on iOS 15: the newest message sits at the bottom without scroll juggling,
+/// new messages appear without jumps, and older pages load as the top edge comes into view.
 struct ConversationScreen: View {
     @EnvironmentObject private var store: RelayStore
+    @EnvironmentObject private var dir: Directory
     @Environment(\.dismiss) private var dismiss
     @StateObject private var model: ConversationModel
 
@@ -11,10 +16,13 @@ struct ConversationScreen: View {
     let showsClose: Bool
 
     @State private var draft = ""
-    @State private var ready = false
     @State private var safari: IdentifiedURL?
     @State private var viewer: ViewerImage?
     @State private var threadActive: Bool
+    @State private var actionTarget: SlackMessage?
+    @State private var pickerTarget: SlackMessage?
+    @State private var openThreadTs: String?
+    @State private var confirmDelete: SlackMessage?
     private let openThread: String?
 
     init(channelID: String, threadTs: String?, title: String, openThread: String? = nil, showsClose: Bool = false) {
@@ -23,28 +31,31 @@ struct ConversationScreen: View {
         self.showsClose = showsClose
         self.openThread = openThread
         _threadActive = State(initialValue: openThread != nil)
+        _openThreadTs = State(initialValue: openThread)
     }
 
     private var isThread: Bool { model.threadTs != nil }
+    private var conv: ConvState? { store.conversation(model.channelID) }
 
     var body: some View {
         VStack(spacing: 0) {
             messagesList
             if let error = model.error {
-                ErrorBanner(message: error)
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, 4)
-                    .onTapGesture { model.error = nil }
+                ErrorStrip(message: error) { model.error = nil }
             }
-            Composer(text: $draft, placeholder: isThread ? "Reply in thread" : "Message \(title)") {
+            if let editing = model.editing {
+                EditingBar { model.editing = nil; draft = "" }
+                    .onAppear { draft = editing.text }
+            }
+            SlackComposer(text: $draft, placeholder: placeholder, isEditing: model.editing != nil) {
                 model.send(draft)
                 draft = ""
             }
         }
-        .pageBackground()
-        .navigationTitle(isThread ? "Thread" : title)
+        .background(S.bg.ignoresSafeArea())
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            ToolbarItem(placement: .principal) { titleView }
             ToolbarItem(placement: .navigationBarLeading) {
                 if showsClose {
                     Button(action: { dismiss() }) {
@@ -52,11 +63,42 @@ struct ConversationScreen: View {
                     }
                 }
             }
+            ToolbarItem(placement: .navigationBarTrailing) {
+                if !isThread, let conv {
+                    Menu {
+                        Button { store.toggleStar(conv.id) } label: {
+                            Label(store.isStarred(conv.id) ? "Unstar" : "Star", systemImage: store.isStarred(conv.id) ? "star.slash" : "star")
+                        }
+                        Button { store.toggleMute(conv.id) } label: {
+                            Label(store.isMuted(conv.id) ? "Unmute" : "Mute", systemImage: store.isMuted(conv.id) ? "bell" : "bell.slash")
+                        }
+                        if conv.kind == .im, let u = conv.userID {
+                            Button { store.profile = ProfileLink(userID: u) } label: {
+                                Label("View profile", systemImage: "person.crop.circle")
+                            }
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis").font(.system(size: 17, weight: .bold))
+                    }
+                }
+            }
         }
         .background(threadLink)
         .modifier(RelayLinkInterceptor(safari: $safari))
         .sheet(item: $safari) { SafariView(url: $0.url, reader: false).ignoresSafeArea() }
-        .sheet(item: $viewer) { ImageViewer(item: $0).environmentObject(store) }
+        .fullScreenCover(item: $viewer) { ImageViewer(item: $0) }
+        .sheet(item: $pickerTarget) { m in
+            EmojiPicker { name in model.toggleReaction(name, on: m) }
+                .environmentObject(dir)
+                .environmentObject(store)
+        }
+        .overlay(actionOverlay)
+        .alert("Delete message?", isPresented: Binding(get: { confirmDelete != nil }, set: { if !$0 { confirmDelete = nil } })) {
+            Button("Delete", role: .destructive) { if let m = confirmDelete { model.delete(m) } }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This can't be undone.")
+        }
         .task {
             await model.loadInitial()
             model.startPolling()
@@ -67,122 +109,152 @@ struct ConversationScreen: View {
         }
     }
 
-    // Deep-linked thread (from a mention or notification).
+    private var placeholder: String {
+        if isThread { return "Reply…" }
+        if let conv { return "Message " + store.displayTitle(for: conv) }
+        return "Message \(title)"
+    }
+
+    private var titleView: some View {
+        VStack(spacing: 0) {
+            Text(isThread ? "Thread" : title)
+                .font(.system(size: 17, weight: .bold))
+                .foregroundColor(S.text)
+                .lineLimit(1)
+            if isThread {
+                Text(title).font(.system(size: 12)).foregroundColor(S.secondary).lineLimit(1)
+            } else if let topic = conv?.topic, !topic.isEmpty {
+                Text(store.plain(topic)).font(.system(size: 12)).foregroundColor(S.secondary).lineLimit(1)
+            }
+        }
+        .frame(maxWidth: 240)
+    }
+
+    // Deep-linked thread (from a mention, notification or the action sheet).
     @ViewBuilder private var threadLink: some View {
-        if let openThread {
-            NavigationLink(destination: ConversationScreen(channelID: model.channelID, threadTs: openThread, title: title),
+        if let ts = openThreadTs {
+            NavigationLink(destination: ConversationScreen(channelID: model.channelID, threadTs: ts, title: title),
                            isActive: $threadActive) { EmptyView() }
                 .hidden()
         }
     }
 
+    private var actions: MessageActions {
+        MessageActions(
+            toggleReaction: { name, m in model.toggleReaction(name, on: m) },
+            longPress: { m in withAnimation(.easeOut(duration: 0.18)) { actionTarget = m } },
+            addReaction: { m in pickerTarget = m },
+            retry: { model.retry($0) },
+            discard: { model.discard($0) },
+            openImage: { viewer = $0 },
+            openProfile: { store.profile = ProfileLink(userID: $0) }
+        )
+    }
+
     private var messagesList: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    if model.hasMore {
-                        Group {
-                            if model.loadingOlder {
-                                ProgressView()
-                            } else {
-                                Button("Load earlier messages") { loadOlder(proxy) }
-                                    .font(Typo.semibold(13))
-                                    .foregroundColor(Ink.secondary)
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                Color.clear.frame(height: 8)
+                ForEach(model.rows.reversed()) { row in
+                    VStack(alignment: .leading, spacing: 0) {
+                        if let day = row.day { DaySeparator(text: day) }
+                        MessageRow(row: row, inThread: isThread, channelID: model.channelID, title: title, actions: actions)
+                            .equatable()
+                        if isThread && row.isParent {
+                            ThreadDivider(count: max(0, model.rows.count - 1))
+                        }
+                    }
+                    .flipped()
+                }
+                // Top of the conversation (drawn last because the list is flipped).
+                Group {
+                    if model.loading && model.rows.isEmpty {
+                        ProgressView().padding(40)
+                    } else if model.hasMore {
+                        ProgressView()
+                            .padding(20)
+                            .onAppear { Task { await model.loadOlder() } }
+                    } else if !isThread && !model.loading {
+                        ConversationIntro(title: title, conv: conv)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .flipped()
+            }
+        }
+        .flipped()
+    }
+
+    // MARK: Long-press sheet
+
+    @ViewBuilder private var actionOverlay: some View {
+        if let m = actionTarget {
+            ZStack(alignment: .bottom) {
+                Color.black.opacity(0.35)
+                    .ignoresSafeArea()
+                    .onTapGesture { closeActions() }
+                MessageActionSheet(
+                    message: m,
+                    quick: Array(store.state.recentReactions.prefix(6)),
+                    canModify: model.canModify(m),
+                    inThread: isThread,
+                    onReact: { name in model.toggleReaction(name, on: m); closeActions() },
+                    onMoreReactions: { closeActions(); pickerTarget = m },
+                    onReply: {
+                        closeActions()
+                        openThreadTs = m.ts
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { threadActive = true }
+                    },
+                    onCopy: {
+                        UIPasteboard.general.string = store.plain(m.text)
+                        Haptics.success(); closeActions()
+                    },
+                    onCopyLink: {
+                        closeActions()
+                        Task {
+                            if let link = try? await store.api?.permalink(channel: model.channelID, ts: m.ts), !link.isEmpty {
+                                UIPasteboard.general.string = link
+                                Haptics.success()
                             }
                         }
-                        .frame(maxWidth: .infinity)
-                        .padding(16)
-                        .onAppear { if ready { loadOlder(proxy) } }
-                    } else if !model.loading && !isThread && !model.messages.isEmpty {
-                        Text("Beginning of \(title)")
-                            .font(Typo.medium(13))
-                            .foregroundColor(Ink.secondary)
-                            .frame(maxWidth: .infinity)
-                            .padding(20)
-                    }
-
-                    if model.loading && model.messages.isEmpty {
-                        ProgressView().frame(maxWidth: .infinity).padding(40)
-                    } else if model.messages.isEmpty {
-                        EmptyState(title: "Nothing here yet", message: "Say something.", systemImage: "bubble.left")
-                    }
-
-                    ForEach(rows) { row in
-                        if let day = row.day {
-                            DaySeparator(text: day)
-                        }
-                        MessageRow(message: row.message, showHeader: row.showHeader, inThread: isThread,
-                                   channelID: model.channelID, title: title, model: model, viewer: $viewer)
-                            .id(row.message.id)
-                        if isThread && row.isParent {
-                            ThreadDivider(count: max(0, model.messages.count - 1))
-                        }
-                    }
-                    Color.clear.frame(height: 8).id("bottom")
-                }
+                    },
+                    onEdit: { closeActions(); model.editing = m },
+                    onDelete: { closeActions(); confirmDelete = m }
+                )
+                .transition(.move(edge: .bottom))
             }
-            .onChange(of: model.messages.last?.id) { _ in
-                guard !model.loadingOlder else { return }
-                withAnimation(ready ? Animation.easeOut(duration: 0.2) : nil) { proxy.scrollTo("bottom", anchor: .bottom) }
-                if !ready {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
-                        proxy.scrollTo("bottom", anchor: .bottom)
-                        ready = true
-                    }
-                }
-            }
+            .zIndex(10)
         }
     }
 
-    private func loadOlder(_ proxy: ScrollViewProxy) {
-        guard !model.loadingOlder else { return }
-        let anchor = model.messages.first?.id
-        Task {
-            await model.loadOlder()
-            if let anchor { proxy.scrollTo(anchor, anchor: .top) }
-        }
-    }
-
-    // MARK: Rows
-
-    struct Row: Identifiable {
-        let message: SlackMessage
-        let showHeader: Bool
-        let day: String?
-        let isParent: Bool
-        var id: String { message.id }
-    }
-
-    private var rows: [Row] {
-        var out: [Row] = []
-        var prev: SlackMessage?
-        let cal = Calendar.current
-        for (i, m) in model.messages.enumerated() {
-            let date = m.date
-            var day: String? = nil
-            if prev == nil || !cal.isDate(prev!.date, inSameDayAs: date) {
-                day = DaySeparator.label(for: date)
-            }
-            let sameAuthor = prev.map { ($0.user ?? $0.botName) == (m.user ?? m.botName) } ?? false
-            let close = prev.map { date.timeIntervalSince($0.date) < 300 } ?? false
-            let isParent = isThread && i == 0
-            let afterParent = isThread && i == 1
-            out.append(Row(message: m, showHeader: !(sameAuthor && close && day == nil) || afterParent,
-                           day: day, isParent: isParent))
-            prev = m
-        }
-        return out
+    private func closeActions() {
+        withAnimation(.easeOut(duration: 0.18)) { actionTarget = nil }
     }
 }
 
-/// Opens web links in an in-app Safari sheet. Custom OpenURLAction handlers are iOS 16+,
-/// so on iOS 15 links fall back to the system (Safari app).
+private struct Flipped: ViewModifier {
+    func body(content: Content) -> some View {
+        content.rotationEffect(.radians(.pi)).scaleEffect(x: -1, y: 1, anchor: .center)
+    }
+}
+
+extension View {
+    fileprivate func flipped() -> some View { modifier(Flipped()) }
+}
+
+/// Opens web links in an in-app Safari sheet and relay:// links in place (iOS 16+).
+/// On iOS 15 the system handles links: web links go to the default browser and relay://
+/// links come back through `onOpenURL`.
 struct RelayLinkInterceptor: ViewModifier {
     @Binding var safari: IdentifiedURL?
 
     func body(content: Content) -> some View {
         if #available(iOS 16.0, *) {
             content.environment(\.openURL, OpenURLAction { url in
+                if url.scheme == "relay" {
+                    RelayStore.shared.handle(url: url)
+                    return .handled
+                }
                 if url.scheme == "http" || url.scheme == "https" {
                     safari = IdentifiedURL(url: url)
                     return .handled
@@ -195,28 +267,51 @@ struct RelayLinkInterceptor: ViewModifier {
     }
 }
 
+// MARK: - Pieces
+
+struct ConversationIntro: View {
+    @EnvironmentObject private var store: RelayStore
+    let title: String
+    let conv: ConvState?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let conv, conv.kind == .im {
+                UserAvatar(userID: conv.userID, size: 64)
+                Text(title).font(.system(size: 22, weight: .black)).foregroundColor(S.text)
+                Text("This is the very beginning of your direct message history with \(title).")
+                    .font(.system(size: 15)).foregroundColor(S.secondary)
+            } else {
+                Text(title).font(.system(size: 22, weight: .black)).foregroundColor(S.text)
+                Text("This is the very beginning of \(title).")
+                    .font(.system(size: 15)).foregroundColor(S.secondary)
+                if let topic = conv?.topic, !topic.isEmpty {
+                    Text(store.plain(topic)).font(.system(size: 14)).foregroundColor(S.secondary)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(16)
+        .padding(.top, 20)
+    }
+}
+
 struct DaySeparator: View {
     let text: String
 
-    static func label(for date: Date) -> String {
-        let cal = Calendar.current
-        if cal.isDateInToday(date) { return "Today" }
-        if cal.isDateInYesterday(date) { return "Yesterday" }
-        return Day.format(date, "EEEEdMMMM")
-    }
-
     var body: some View {
-        HStack(spacing: 10) {
-            Rectangle().fill(Ink.hairline).frame(height: 1)
+        ZStack {
+            Rectangle().fill(S.hairline).frame(height: 1)
             Text(text)
-                .font(Typo.semibold(12))
-                .foregroundColor(Ink.secondary)
-                .fixedSize()
-            Rectangle().fill(Ink.hairline).frame(height: 1)
+                .font(.system(size: 13, weight: .bold))
+                .foregroundColor(S.text)
+                .padding(.horizontal, 12)
+                .frame(height: 26)
+                .background(Capsule().fill(S.bg))
+                .overlay(Capsule().stroke(S.hairline, lineWidth: 1))
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 18)
-        .padding(.bottom, 4)
+        .padding(.top, 14)
+        .padding(.bottom, 2)
     }
 }
 
@@ -225,65 +320,223 @@ struct ThreadDivider: View {
     var body: some View {
         HStack(spacing: 10) {
             Text(count == 1 ? "1 reply" : "\(count) replies")
-                .font(Typo.semibold(12))
-                .foregroundColor(Ink.secondary)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundColor(S.secondary)
                 .fixedSize()
-            Rectangle().fill(Ink.hairline).frame(height: 1)
+            Rectangle().fill(S.hairline).frame(height: 1)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
     }
 }
 
+struct ErrorStrip: View {
+    let message: String
+    let dismiss: () -> Void
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill").foregroundColor(S.red)
+            Text(message).font(.system(size: 13, weight: .medium)).foregroundColor(S.text)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button(action: dismiss) { Image(systemName: "xmark").foregroundColor(S.secondary) }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(S.surface)
+    }
+}
+
+struct EditingBar: View {
+    let cancel: () -> Void
+    var body: some View {
+        HStack {
+            Image(systemName: "pencil").foregroundColor(S.link)
+            Text("Editing message").font(.system(size: 13, weight: .semibold)).foregroundColor(S.text)
+            Spacer()
+            Button("Cancel", action: cancel).font(.system(size: 13, weight: .semibold)).foregroundColor(S.link)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .background(S.surface)
+    }
+}
+
+// MARK: - Long-press action sheet
+
+struct MessageActionSheet: View {
+    let message: SlackMessage
+    let quick: [String]
+    let canModify: Bool
+    let inThread: Bool
+    let onReact: (String) -> Void
+    let onMoreReactions: () -> Void
+    let onReply: () -> Void
+    let onCopy: () -> Void
+    let onCopyLink: () -> Void
+    let onEdit: () -> Void
+    let onDelete: () -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Capsule().fill(S.hairline).frame(width: 36, height: 5).padding(.top, 8).padding(.bottom, 12)
+            if message.state == .sent {
+                HStack(spacing: 0) {
+                    ForEach(quick, id: \.self) { name in
+                        Button { onReact(name) } label: {
+                            EmojiView(name: name, size: 26)
+                                .frame(width: 46, height: 46)
+                                .background(Circle().fill(S.fill))
+                        }
+                        .buttonStyle(.plain)
+                        .frame(maxWidth: .infinity)
+                    }
+                    Button(action: onMoreReactions) {
+                        Image(systemName: "face.smiling")
+                            .font(.system(size: 20))
+                            .foregroundColor(S.secondary)
+                            .frame(width: 46, height: 46)
+                            .background(Circle().fill(S.fill))
+                    }
+                    .buttonStyle(.plain)
+                    .frame(maxWidth: .infinity)
+                }
+                .padding(.horizontal, 12)
+                .padding(.bottom, 10)
+                Rectangle().fill(S.hairline).frame(height: 1)
+            }
+            VStack(spacing: 0) {
+                if !inThread && message.state == .sent {
+                    row("Reply in thread", "bubble.left.and.bubble.right", action: onReply)
+                }
+                row("Copy text", "doc.on.doc", action: onCopy)
+                if message.state == .sent { row("Copy link to message", "link", action: onCopyLink) }
+                if canModify {
+                    row("Edit message", "pencil", action: onEdit)
+                    row("Delete message", "trash", destructive: true, action: onDelete)
+                }
+            }
+            .padding(.bottom, 24)
+        }
+        .frame(maxWidth: .infinity)
+        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(S.raised).ignoresSafeArea(edges: .bottom))
+    }
+
+    private func row(_ title: String, _ icon: String, destructive: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 16) {
+                Image(systemName: icon).font(.system(size: 18)).frame(width: 26)
+                Text(title).font(.system(size: 17))
+                Spacer()
+            }
+            .foregroundColor(destructive ? S.red : S.text)
+            .padding(.horizontal, 20)
+            .frame(height: 50)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
 // MARK: - Composer
 
-struct Composer: View {
+struct SlackComposer: View {
+    @EnvironmentObject private var dir: Directory
     @Binding var text: String
     let placeholder: String
+    var isEditing = false
     let onSend: () -> Void
 
     private var isEmpty: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
-    var body: some View {
-        HStack(alignment: .bottom, spacing: 10) {
-            // The invisible Text sizes the box (1–5 lines); the editor sits on top of it.
-            Text(text.isEmpty || text.hasSuffix("\n") ? text + " " : text)
-                .font(Typo.regular(16))
-                .lineLimit(5)
-                .padding(.horizontal, 5)
-                .padding(.vertical, 8)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .opacity(0)
-                .overlay(
-                    TextEditor(text: $text)
-                        .font(Typo.regular(16))
-                        .foregroundColor(Ink.primary)
-                )
-                .overlay(
-                    Text(placeholder)
-                        .font(Typo.regular(16))
-                        .foregroundColor(Ink.secondary)
-                        .lineLimit(1)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 8)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .opacity(text.isEmpty ? 1 : 0)
-                        .allowsHitTesting(false)
-                )
-                .padding(.horizontal, 10)
-                .padding(.vertical, 2)
-                .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Ink.card))
-
-            CircleIconButton(systemImage: "arrow.up", size: 40, filled: !isEmpty) {
-                guard !isEmpty else { return }
-                onSend()
-            }
-            .disabled(isEmpty)
-            .padding(.bottom, 1)
+    /// ":thu" at the end of the draft → emoji suggestions.
+    private var emojiQuery: String? {
+        guard let colon = text.lastIndex(of: ":") else { return nil }
+        let after = text[text.index(after: colon)...]
+        guard after.count >= 2, after.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" || $0 == "+" }) else { return nil }
+        if colon > text.startIndex {
+            let before = text[text.index(before: colon)]
+            guard before == " " || before == "\n" else { return nil }
         }
-        .padding(.horizontal, 12)
-        .padding(.top, 8)
-        .padding(.bottom, 8)
-        .background(Ink.bg)
+        return String(after)
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if let q = emojiQuery {
+                let hits = dir.searchEmoji(q, limit: 30)
+                if !hits.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(hits, id: \.self) { name in
+                                Button { complete(name) } label: {
+                                    HStack(spacing: 4) {
+                                        EmojiView(name: name, size: 18)
+                                        Text(":\(name):").font(.system(size: 13)).foregroundColor(S.secondary).lineLimit(1)
+                                    }
+                                    .padding(.horizontal, 8)
+                                    .frame(height: 32)
+                                    .background(Capsule().fill(S.fill))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                    }
+                    .background(S.bg)
+                }
+            }
+            Rectangle().fill(S.hairline).frame(height: 1)
+            HStack(alignment: .bottom, spacing: 8) {
+                // The invisible Text sizes the box (1–6 lines); the editor sits on top of it.
+                Text(text.isEmpty || text.hasSuffix("\n") ? text + " " : text)
+                    .font(.system(size: 16))
+                    .lineLimit(6)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 9)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .opacity(0)
+                    .overlay(
+                        TextEditor(text: $text)
+                            .font(.system(size: 16))
+                            .foregroundColor(S.text)
+                    )
+                    .overlay(
+                        Text(placeholder)
+                            .font(.system(size: 16))
+                            .foregroundColor(S.tertiary)
+                            .lineLimit(1)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 9)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .opacity(text.isEmpty ? 1 : 0)
+                            .allowsHitTesting(false)
+                    )
+
+                Button {
+                    guard !isEmpty else { return }
+                    Haptics.tap()
+                    onSend()
+                } label: {
+                    Image(systemName: isEditing ? "checkmark" : "paperplane.fill")
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundColor(isEmpty ? S.tertiary : .white)
+                        .frame(width: 36, height: 32)
+                        .background(RoundedRectangle(cornerRadius: 6).fill(isEmpty ? Color.clear : S.green))
+                }
+                .disabled(isEmpty)
+                .padding(.bottom, 4)
+                .accessibilityLabel(Text(isEditing ? "Save" : "Send"))
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+        }
+        .background(S.bg)
+    }
+
+    private func complete(_ name: String) {
+        guard let colon = text.lastIndex(of: ":") else { return }
+        text = String(text[..<colon]) + ":\(name): "
+        Haptics.tap()
     }
 }

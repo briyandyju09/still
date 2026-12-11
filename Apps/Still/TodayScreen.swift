@@ -285,7 +285,8 @@ struct AppShelf: View {
         Item(id: "edition", title: "Edition", symbol: "newspaper", url: "edition://"),
         Item(id: "murmur", title: "Murmur", symbol: "waveform", url: "murmur://"),
         Item(id: "relay", title: "Relay", symbol: "number", url: "relay://"),
-        Item(id: "ask", title: "Ask", symbol: "sparkle", url: "ask://")
+        Item(id: "ask", title: "Ask", symbol: "sparkle", url: "ask://"),
+        Item(id: "pane", title: "Pane", symbol: "globe", url: "pane://")
     ]
 
     var body: some View {

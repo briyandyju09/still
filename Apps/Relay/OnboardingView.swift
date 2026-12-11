@@ -6,7 +6,7 @@ enum SlackSetup {
     static let manifest = """
     display_information:
       name: Relay
-      description: Personal, minimal Slack client for my iPhone.
+      description: Personal Slack client for my iPhone.
       background_color: "#0a0a0a"
     oauth_config:
       scopes:
@@ -59,7 +59,7 @@ struct OnboardingView: View {
                     Text("Relay")
                         .font(Typo.display(44))
                         .foregroundColor(Ink.primary)
-                    Text("Slack, without the noise. Your DMs, a few channels you choose, and your mentions. Nothing else.")
+                    Text("Slack for your iPhone 7. Every channel and DM, with profile pictures, custom emoji, threads and reactions.")
                         .font(Typo.regular(17))
                         .foregroundColor(Ink.secondary)
                         .fixedSize(horizontal: false, vertical: true)

@@ -7,14 +7,19 @@ import UserNotifications
 struct RelayApp: App {
     @UIApplicationDelegateAdaptor(RelayAppDelegate.self) private var delegate
     @StateObject private var store = RelayStore.shared
+    @StateObject private var dir = Directory.shared
     @Environment(\.scenePhase) private var phase
 
-    init() { Appearance.configure() }
+    init() {
+        SlackAppearance.configure()
+        ImagePipeline.shared.scale = UIScreen.main.scale
+    }
 
     var body: some Scene {
         WindowGroup {
             RootView()
                 .environmentObject(store)
+                .environmentObject(dir)
                 .onOpenURL { store.handle(url: $0) }
                 .onChange(of: phase) { p in
                     switch p {
@@ -41,7 +46,7 @@ struct RootView: View {
                 OnboardingView()
             }
         }
-        .accentColor(Ink.primary)
+        .accentColor(S.link)
     }
 }
 
